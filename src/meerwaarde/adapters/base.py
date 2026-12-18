@@ -62,3 +62,9 @@ def suggested_holdings(trades: list[Trade]) -> dict[str, Decimal]:
     for trade in trades:
         totals[trade.instrument] = totals.get(trade.instrument, Decimal(0)) + trade.quantity
     return {key: total for key, total in totals.items() if total >= 0}
+
+
+def warn(account: Account, message: str) -> None:
+    """Elke waarschuwing één keer per rekening."""
+    if message not in account.warnings:
+        account.warnings.append(message)

@@ -236,7 +236,7 @@ async function fetchPrices() {
   }
   for (const account of state.accounts) for (const [key, price] of Object.entries(account.last_prices)) {
     state.prices[key] ??= {};
-    if (state.prices[key].now == null) Object.assign(state.prices[key], { now: price, source: "je Saxo-rapport" });
+    if (state.prices[key].now == null) Object.assign(state.prices[key], { now: price, source: `je export van ${account.platform}` });
   }
   drawAccounts(); drawPrices(); calculate();
 }
@@ -364,14 +364,17 @@ function drawOrder(order) {
 }
 
 function drawStockTax(tax) {
-  const open = [...new Set(tax.rows.filter((row) => !row.withheld).map((row) => row.platform))];
+  const own = tax.rows.filter((row) => !row.withheld && !row.check), open = tax.rows.filter((row) => row.check);
+  const names = (rows) => [...new Set(rows.map((row) => row.platform))].join(" en ");
+  const total = (rows) => euro(rows.reduce((sum, row) => sum + Number(row.total), 0));
+  const how = `uiterlijk op ${tax.deadline.split("-").reverse().join("/")}, via MyMinfin: Mijn aangifte, Diverse taksen.`;
   return [el("h3", { class: "sub" }, "Beurstaks op deze orders"),
     table(["Effect", "Rekening", "Bedrag", "Tarief", "Verkoop", "Terugkoop", "Samen"], tax.rows.map((r) =>
       [r.name, r.account_label, euro(r.amount, 0), `${format(r.rate * 100, 2)}%`, euro(r.sale), euro(r.rebuy), euro(r.total)])),
-    el("p", {}, "Deze taks zit al in de geschatte kosten. ", open.length
-      ? `Kijk op je borderel of ${open.join(" en ")} ze inhoudt. Zo niet, dan geef je zelf ${euro(tax.to_declare)} aan en betaal je die `
-        + `uiterlijk op ${tax.deadline.split("-").reverse().join("/")}, via MyMinfin: Mijn aangifte, Diverse taksen.`
-      : "Je platform houdt ze in en stort ze door, dus je hoeft ze niet zelf aan te geven.")];
+    el("p", {}, "Deze taks zit al in de geschatte kosten. ",
+      own.length ? `${names(own)} houdt ze niet in: je geeft zelf ${total(own)} aan en betaalt die ${how} ` : "",
+      open.length ? `Kijk op je borderel of ${names(open)} ze inhoudt. Zo niet, dan geef je zelf ${total(open)} aan en betaal je die ${how}` : "",
+      own.length || open.length ? "" : "Je platform houdt ze in en stort ze door, dus je hoeft ze niet zelf aan te geven.")];
 }
 
 function drawMeter(person) {

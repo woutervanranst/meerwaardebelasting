@@ -18,9 +18,10 @@ DEFAULT_FEES = {
     "BUX": (Decimal("0.99"), Decimal(0)),
     "Saxo BE": (Decimal("2.00"), Decimal("0.0008")),
     "Saxo NL": (Decimal(0), Decimal("0.0005")),
+    "IBKR": (Decimal("1.25"), Decimal("0.0005")),  # voorlopig: nog na te kijken in de tarievenlijst van IBKR
 }
 CURRENCY_FEE = {"Saxo BE": Decimal("0.0025")}  # wisselkosten per order buiten de euro; komt boven op de kosten hierboven
-FOREIGN = ("DEGIRO", "BUX", "Saxo NL")
+FOREIGN = ("DEGIRO", "BUX", "Saxo NL", "IBKR")
 
 
 class OwnedAccount(Account):
@@ -123,7 +124,8 @@ def _stock_tax(orders: list[Order], accounts: dict[str, OwnedAccount], request: 
     rows = [{"account_label": _title(accounts[o.account]), "name": accounts[o.account].instruments[o.instrument].name,
              "amount": o.amount, "rate": _tob(o.instrument, request.prices[o.instrument], request.accounts)[0],
              "sale": o.tob, "rebuy": o.tob, "total": 2 * o.tob, "platform": accounts[o.account].platform,
-             "withheld": accounts[o.account].platform in tob.WITHHELD_BY} for o in orders]
+             "withheld": accounts[o.account].platform in tob.WITHHELD_BY,
+             "check": accounts[o.account].platform not in tob.WITHHELD_BY | tob.NOT_WITHHELD_BY} for o in orders]
     return {"rows": rows, "to_declare": sum((r["total"] for r in rows if not r["withheld"]), Decimal(0)),
             "deadline": tob.deadline(today)}
 

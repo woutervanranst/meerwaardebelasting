@@ -35,6 +35,71 @@ def bux_csv(trades, tob="0.0012") -> bytes:
     return out.getvalue().encode()
 
 
+IBKR_INSTRUMENT = ["ClientAccountID", "CurrencyPrimary", "FXRateToBase", "AssetClass", "Symbol",
+                   "Description", "ISIN", "ListingExchange"]
+IBKR_TRADES = IBKR_INSTRUMENT + ["DateTime", "TradeDate", "TransactionType", "Quantity", "TradePrice", "Taxes",
+                                 "IBCommission", "Buy/Sell", "IBOrderID", "LevelOfDetail"]
+IBKR_POSITIONS = IBKR_INSTRUMENT + ["ReportDate", "Quantity", "MarkPrice", "LevelOfDetail"]
+
+
+def _ibkr_row(account, isin, name, columns) -> dict:
+    return {"ClientAccountID": account, "CurrencyPrimary": "EUR", "FXRateToBase": "1.1", "AssetClass": "STK",
+            "Symbol": "TEST", "Description": name, "ISIN": isin, "ListingExchange": "IBIS2", **columns}
+
+
+def ibkr_trade(moment, side, quantity, price, isin="IE00TEST0001", name="TESTFONDS WERELD",
+               account="U0000001", **columns) -> dict:
+    """Eén uitvoering; `moment` is "2026-05-11" of "2026-05-11;153000". Extra argumenten overschrijven kolommen."""
+    moment = moment if ";" in moment else f"{moment};100000"
+    return _ibkr_row(account, isin, name, {
+        "DateTime": moment, "TradeDate": moment[:10], "TransactionType": "ExchTrade",
+        "Quantity": quantity if side == "BUY" else f"-{quantity}", "TradePrice": price, "Taxes": "-0.5",
+        "IBCommission": "-1.25", "Buy/Sell": side, "LevelOfDetail": "EXECUTION", **columns})
+
+
+def ibkr_position(quantity, price="100", isin="IE00TEST0001", name="TESTFONDS WERELD",
+                  account="U0000001", **columns) -> dict:
+    return _ibkr_row(account, isin, name, {
+        "ReportDate": "2026-12-16", "Quantity": quantity, "MarkPrice": price, "LevelOfDetail": "SUMMARY", **columns})
+
+
+def ibkr_csv(trades=(), positions=(), rates=(), base="USD", extra_sections=False, without=(),
+             position_level=True) -> bytes:
+    """Activity Flex Query met header- en trailerrecords. rates: (datum, munt, koers naar de basismunt)"""
+    out = io.StringIO()
+    writer = csv.writer(out, quoting=csv.QUOTE_ALL)
+    accounts = list(dict.fromkeys(row["ClientAccountID"] for row in [*positions, *trades]))
+
+    def section(code, label, columns, rows):
+        if code in without:
+            return
+        writer.writerow(["BOS", code, label])
+        writer.writerow(["HEADER", code, *columns])
+        for number, row in enumerate(rows):
+            row = {"IBOrderID": f"{1000 + number}", **row}
+            writer.writerow(["DATA", code, *(row.get(column, "") for column in columns)])
+        writer.writerow(["EOS", code, len(rows)])
+
+    writer.writerow(["BOF", accounts[0], "Voorbeeld", "AF"])
+    for account in accounts:
+        writer.writerow(["BOA", account])
+        section("POST", "Position; trade date basis",
+                IBKR_POSITIONS if position_level else IBKR_POSITIONS[:-1],
+                [row for row in positions if row["ClientAccountID"] == account])
+        section("TRNT", "Trades; trade date basis", IBKR_TRADES,
+                [row for row in trades if row["ClientAccountID"] == account])
+        section("RATE", "Conversion Rates", ["Date/Time", "FromCurrency", "ToCurrency", "Rate"],
+                [{"Date/Time": day, "FromCurrency": currency, "ToCurrency": base, "Rate": rate}
+                 for day, currency, rate in rates])
+        if extra_sections:
+            other = [_ibkr_row(account, "IE00TEST0009", "ANDER FONDS", {"Quantity": "1", "Amount": "12.5"})]
+            section("CTRN", "Cash Transactions", IBKR_INSTRUMENT + ["Quantity", "Amount", "Type"], other)
+            section("SECU", "Security Information", IBKR_INSTRUMENT[1:], other)
+        writer.writerow(["EOA", account])
+    writer.writerow(["EOF", accounts[0]])
+    return out.getvalue().encode()
+
+
 def _canvas(size):
     buffer = io.BytesIO()
     canvas = Canvas(buffer, pagesize=size)

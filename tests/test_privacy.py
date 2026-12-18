@@ -21,7 +21,7 @@ def test_the_examples_are_readable_and_invented():
     uploads = [("files", (path.name, path.read_bytes())) for path in sorted(maak_voorbeelden.FOLDER.iterdir())]
     result = client.post("/api/bestanden", files=uploads).json()
     assert [m for m in result["messages"] if m["level"] == "fout"] == []
-    assert sorted(a["platform"] for a in result["accounts"]) == ["BUX", "DEGIRO", "Saxo BE"]
+    assert sorted(a["platform"] for a in result["accounts"]) == ["BUX", "DEGIRO", "IBKR", "Saxo BE"]
     for name, content in maak_voorbeelden.examples().items():
         if name.endswith(".csv"):  # een pdf bevat een tijdstempel
             assert (maak_voorbeelden.FOLDER / name).read_bytes() == content

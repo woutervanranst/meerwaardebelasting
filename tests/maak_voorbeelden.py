@@ -5,10 +5,26 @@ Gebruik: uv run python tests/maak_voorbeelden.py
 """
 from pathlib import Path
 
-from fakes import bux_csv, degiro_pdf, saxo_pdf
+from fakes import bux_csv, degiro_pdf, ibkr_csv, ibkr_position, ibkr_trade, saxo_pdf
 
 WORLD = ("Vanguard FTSE All-World\nUCITS ETF", "IE00BK5BQT80", "VWCE:xetr", "EUR")
 FOLDER = Path(__file__).parent.parent / "voorbeelden"
+
+
+def ibkr_example() -> bytes:
+    """Een rekening met basismunt USD: een order in twee uitvoeringen, een verkoop in USD en de open posities."""
+    account = "U0000000"
+    vwce = {"isin": "IE00BK5BQT80", "name": "VANG FTSE AW USDA", "account": account, "Symbol": "VWCE"}
+    vusd = {"isin": "IE00B3XXRP09", "name": "VANG S&P500 USDD", "account": account, "Symbol": "VUSD",
+            "ListingExchange": "LSEETF", "CurrencyPrimary": "USD", "FXRateToBase": "1"}
+    order = {**vwce, "FXRateToBase": "1.16", "IBOrderID": "1"}
+    return ibkr_csv(
+        trades=[ibkr_trade("2026-03-04;100412", "BUY", "6", "140.10", **order),
+                ibkr_trade("2026-03-04;100415", "BUY", "4", "140.20", **order),
+                ibkr_trade("2026-06-15;160233", "SELL", "20", "135.50", IBOrderID="2", **vusd)],
+        positions=[ibkr_position("80", "155.00", FXRateToBase="1.17", **vwce),
+                   ibkr_position("120", "145.00", **vusd)],
+        rates=[("2026-03-04", "EUR", "1.16"), ("2026-06-15", "EUR", "1.15"), ("2026-12-16", "EUR", "1.17")])
 
 
 def examples() -> dict[str, bytes]:
@@ -26,6 +42,7 @@ def examples() -> dict[str, bytes]:
             ("2026-01-05", "BUY", "IE00B4ND3602", "iShares Physical Gold", "3.5", "72"),
             ("2026-04-07", "BUY", "IE00BK5BQT80", "Vanguard FTSE All-World", "2.25", "144"),
             ("2026-09-07", "SELL", "IE00BK5BQT80", "Vanguard FTSE All-World", "1", "151")]),
+        "voorbeeld-ibkr.csv": ibkr_example(),
     }
 
 

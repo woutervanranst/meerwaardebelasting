@@ -1,8 +1,8 @@
 from ..models import Account
-from . import bux, degiro, saxo
+from . import bux, degiro, ibkr, saxo
 from .base import NotNeeded, UnknownFile, open_upload
 
-ADAPTERS = [bux, degiro, saxo]
+ADAPTERS = [bux, degiro, ibkr, saxo]
 
 
 def read_file(name: str, content: bytes) -> list[Account]:

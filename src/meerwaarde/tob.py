@@ -13,8 +13,10 @@ REGISTERED_FUND = Decimal("0.0132")  # kapitaliserende fondsen die wel in BelgiÃ
 CAPS = {FUND: Decimal(1300), OTHER: Decimal(1600), REGISTERED_FUND: Decimal(4000)}  # per verrichting
 # Uitgevers die enkel fondsen hebben; DEGIRO laat "ETF" soms weg uit de naam.
 FUND_NAME = re.compile(r"\b(ETF|UCITS|ISHARES|VANGUARD|SPDR|XTRACKERS|LYXOR|VANECK)\b", re.I)
-# Deze platformen houden de beurstaks zelf in. Staat een platform hier niet, dan vraagt de toepassing om het na te kijken.
+# Deze platformen houden de beurstaks zelf in, en bij de tweede groep geef je ze altijd zelf aan.
+# Staat een platform nergens, dan vraagt de toepassing om het na te kijken.
 WITHHELD_BY = {"Saxo BE", "DEGIRO", "BUX"}
+NOT_WITHHELD_BY = {"IBKR"}
 
 
 def tob_amount(amount: Decimal, rate: Decimal) -> Decimal:

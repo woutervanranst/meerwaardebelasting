@@ -14,6 +14,7 @@ import pdfplumber
 from .. import tob
 from ..models import Account, Instrument, Trade
 from .base import NotNeeded, Upload, number
+from .base import warn as _warn
 
 MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"], 1)}
@@ -180,8 +181,3 @@ def _add_received_units(account: Account, received, reinvested) -> None:
                                         note="ontvangen zonder aankoop"))
             _warn(account, f"{account.instruments[key].name}: {missing.normalize():f} stuks ontvangen zonder "
                            "aankoop. Ik gebruik de openingskoers van Saxo als aankoopprijs; kijk die na.")
-
-
-def _warn(account: Account, message: str) -> None:
-    if message not in account.warnings:
-        account.warnings.append(message)

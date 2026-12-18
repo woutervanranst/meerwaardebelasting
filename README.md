@@ -24,7 +24,7 @@ uv run meerwaarde
 
 Je browser opent op <http://127.0.0.1:8026>. Sleep je exports op de pagina en vul aan wat ontbreekt; de berekening past zich
 meteen aan. Eerst eens proberen? Gebruik de verzonnen bestanden in [`voorbeelden/`](voorbeelden) en vul bij
-DEGIRO 120 stuks in.
+DEGIRO 120 stuks in. Bij het IBKR-voorbeeld (`voorbeeld-ibkr.csv`) hoef je niets in te vullen.
 
 **Privacy.** Je bestanden worden nergens opgeslagen en verlaten je computer niet. Alleen de ISIN, naam of beurscode van een
 effect gaat naar Yahoo Finance, om de koers op te zoeken. Je aantallen en bedragen gaan niet mee.
@@ -39,10 +39,35 @@ rekening werkt ook.
 | Saxo België, Saxo Nederland | Transactie- en saldorapport (pdf), één per rekening | niets | Portefeuillerapport |
 | DEGIRO | Transacties (pdf) | huidig aantal per fonds | Rekeningoverzicht |
 | BUX | Transaction history (csv) | huidig aantal per fonds | |
+| IBKR (Interactive Brokers) | [Activity Flex Query](#ibkr-de-activity-flex-query-maken) (csv) | niets | Activity Statement |
 
 Het aantal op 31 december 2025 rekent de toepassing terug uit je huidige aantal en je verrichtingen van 2026. Je hebt dus geen
 schermafdruk van eind 2025 nodig, en ook niet de totale waarde van je portefeuille toen. Wat telt, is de slotkoers per
 effect op die dag. De toepassing zoekt die op en je kunt ze aanpassen.
+
+### IBKR: de Activity Flex Query maken
+
+Het standaard Activity Statement werkt niet: daarin ontbreken onder meer de wisselkoersen en de ISIN per verrichting. Je maakt
+één keer een **Activity Flex Query**, die je daarna telkens opnieuw kunt uitvoeren.
+
+1. Vink drie secties aan, en selecteer in elke sectie alle velden:
+
+   | Sectie | Detailniveau |
+   |---|---|
+   | Open Positions | enkel Summary, niet per lot |
+   | Trades | enkel Executions |
+   | Currency Conversion Rate (in het bestand heet ze Conversion Rates) | |
+
+   Andere secties mag je laten staan; de toepassing slaat ze over.
+2. Stel het formaat in:
+   - csv, met header- en trailerrecords, kolomkoppen en sectiecodes (*header and trailer records, column headers, section codes*);
+   - datum als `yyyy-MM-dd`, tijd als `HHmmss`, met `;` ertussen.
+3. Voer de query uit voor **1 januari 2026 tot vandaag** (in 2026 is dat *Year to Date*) en sleep het csv-bestand op de pagina.
+
+IBKR stopt bij de laatste afgesloten beursdag. Een verrichting van vandaag staat er pas morgen in: voer de query dan opnieuw uit.
+
+Opties, futures, CFD's en andere effecten die geen aandeel of ETF zijn, rekent de toepassing niet mee. Je krijgt er een melding
+van en rekent ze zelf na.
 
 ## De redenering
 
@@ -91,8 +116,8 @@ Wat hier anders is dan in de meeste schema's die je online vindt:
 - **Een hogere aankoopprijs van vóór 2026 vervalt als je verkoopt.** Die mag je tot eind 2030 gebruiken, maar niet meer voor
   stukken die je verkocht en terugkocht. De toepassing trekt dat af van het voordeel. Vul het gemiddelde per persoon in, over al
   je rekeningen samen.
-- **Alleen Belgische banken** houden de meerwaardebelasting in of melden ze aan de fiscus. Bij DEGIRO, BUX en Saxo Nederland doe
-  je dat zelf.
+- **Alleen Belgische banken** houden de meerwaardebelasting in of melden ze aan de fiscus. Bij DEGIRO, BUX, IBKR en Saxo Nederland
+  doe je dat zelf.
 
 ### Beurstaks
 
@@ -108,7 +133,7 @@ Je betaalt beurstaks bij de verkoop en nog eens bij de terugkoop. Vaak is dat de
 BUX en Saxo België aanrekenden. Kent ze het niet, dan neemt ze 0,12% aan voor een fonds, meldt ze dat bij het order en toont ze wat
 1,32% zou kosten.
 
-Saxo België, DEGIRO en BUX houden de beurstaks zelf in. In de rapporten van Saxo Nederland staat geen beurstaks: kijk dat na op je
+Saxo België, DEGIRO en BUX houden de beurstaks zelf in. IBKR houdt ze niet in. In de rapporten van Saxo Nederland staat geen beurstaks: kijk dat na op je
 borderel. Wordt ze niet ingehouden, dan geef je ze zelf aan en betaal je ze uiterlijk op de laatste werkdag van de tweede maand
 na de verrichting. De toepassing toont het bedrag en de datum voor de berekende orders, niet voor je vroegere verrichtingen.
 
@@ -133,6 +158,7 @@ vergelijken de solver met een berekening die alle combinaties probeert.
 
 De kans (75%), de koersmarge (0,5%), de spread (0,05%) en de kosten per order zijn schattingen. Je past ze aan op de pagina.
 Bij Saxo België komt daar 0,25% wisselkosten per order bij voor effecten in een andere munt dan de euro.
+Het standaardbedrag voor IBKR is voorlopig en nog niet nagekeken in de tarievenlijst van IBKR: vul je eigen tarief in.
 
 ## De regels en hun bron
 
