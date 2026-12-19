@@ -61,7 +61,17 @@
   </section>
 
   <section id="s-advice" hidden aria-labelledby="t-advice">
-    <h2 id="t-advice">5. Berekening</h2>
+    <div class="title-row">
+      <h2 id="t-advice"><span class="no-print">5. </span>Berekening</h2>
+      <button id="print" type="button" hidden>Afdrukken</button>
+    </div>
+    <p id="print-info" class="print-only"></p>
+    <div id="browse" class="browse" hidden>
+      <button id="previous" type="button" aria-label="Vorig voorstel">←</button>
+      <strong id="plan-number"></strong>
+      <button id="next" type="button" aria-label="Volgend voorstel">→</button>
+      <span id="plan-note" class="hint" role="status"></span>
+    </div>
     <div id="advice" aria-live="polite"></div>
     <details id="settings">
       <summary>Aannames aanpassen</summary>

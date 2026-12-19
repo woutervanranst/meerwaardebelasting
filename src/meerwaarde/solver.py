@@ -12,7 +12,9 @@ Maximaliseer
 Onder de voorwaarden
   - FIFO: een lot komt pas aan bod als alle oudere loten van die positie op zijn;
   - winst en verlies gaan naar de partner(s) die eigenaar zijn;
-  - ook als de koers nog `margin` stijgt, blijft elke partner binnen de vrijstelling.
+  - ook als de koers nog `margin` stijgt, blijft elke partner binnen de vrijstelling;
+  - een order die je vastzette, zit er met precies dat aantal in;
+  - van elk voorstel dat je al zag, ontbreekt minstens één order die niet vaststaat.
 
 CP-SAT rekent met gehele getallen. We tellen in hele stuks en ronden de winst per stuk naar boven af, zodat een afronding nooit
 tot een plan boven de vrijstelling leidt. Het resultaat wordt daarna exact herrekend met de gewone belastingregels, los van de
@@ -46,6 +48,10 @@ class Candidate:
     fixed_fee: Decimal = Decimal(0)  # per order
     percent_fee: Decimal = Decimal(0)  # deel van het orderbedrag
 
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.account, self.instrument
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -69,6 +75,10 @@ class Order:
     parts: list[tuple[Lot, Decimal]]
 
     @property
+    def key(self) -> tuple[str, str]:
+        return self.account, self.instrument
+
+    @property
     def locked(self) -> Decimal:
         """Winst die je later niet meer belast ziet; minder dan `gain` als een hogere historische prijs vervalt."""
         return sum((taken * lot.locked_per_unit(self.price) for lot, taken in self.parts), Decimal(0))
@@ -88,14 +98,19 @@ class Plan:
 
 
 Realised = list[tuple[Ownership, Decimal]]
+Quantities = dict[tuple[str, str], int]  # (rekening, effect) -> aantal stuks
 
 
-def optimise(candidates: list[Candidate], realised: Realised, settings: Settings = Settings(),
-             year: TaxYear = YEAR_2026) -> Plan:
+def optimise(candidates: list[Candidate], realised: Realised, settings: Settings = Settings(), year: TaxYear = YEAR_2026,
+             locked: Quantities | None = None, shown: list[Quantities] | None = None) -> Plan:
+    """Beste plan met alle orders uit `locked`, dat verschilt van elk plan in `shown`."""
+    locked = locked or {}
     candidates = [c for c in candidates if c.price > 0 and sum(lot.quantity for lot in c.lots) >= 1]
-    quantities, proven = _solve(candidates, realised, settings, year) if candidates else ([], True)
-    plan, nothing = (_evaluate(candidates, q, realised, settings, year, proven) for q in (quantities, [0] * len(candidates)))
-    return plan if plan.value >= nothing.value else replace(nothing, proven=False)
+    minimum = [locked.get(c.key, 0) for c in candidates]
+    quantities, proven = (_solve(candidates, realised, settings, year, locked, shown or [])
+                          if candidates and locked not in (shown or []) else (minimum, True))
+    plan, least = (_evaluate(candidates, q, realised, settings, year, proven) for q in (quantities, minimum))
+    return plan if plan.value >= least.value else replace(least, proven=False)
 
 
 def _whole_units(lots: list[Lot]) -> list[tuple[int, list[tuple[Lot, Decimal]]]]:
@@ -121,19 +136,19 @@ def _whole_units(lots: list[Lot]) -> list[tuple[int, list[tuple[Lot, Decimal]]]]
     return result
 
 
-def _solve(candidates, realised, settings, year) -> tuple[list[int], bool]:
+def _solve(candidates, realised, settings, year, locked: Quantities, shown: list[Quantities]) -> tuple[list[int], bool]:
     model = cp_model.CpModel()
 
     def money(amount: Decimal) -> int:
         return int((amount * MONEY).to_integral_value(ROUND_CEILING))
 
     net = [money(sum((shares(o)[p] * g for o, g in realised), Decimal(0))) for p in (0, 1)]
-    ceiling = [max(money(year.exemption), value) for value in net]
+    start, fixed = list(net), [0, 0]  # fixed: winst van de vastgezette orders, ook als die boven de vrijstelling gaat
     net, stressed, objective = [[n] for n in net], [[n] for n in net], []
     future = int(settings.likelihood * year.rate * WEIGHT)
     largest = money(sum((sum(l.quantity for l in c.lots) * c.price for c in candidates), Decimal(0))
                     + sum((abs(g) for _, g in realised), Decimal(0)) + year.exemption)
-    quantities = []
+    quantities, sells = [], {}
     # Zijn rekeningen gelijkwaardig, kies dan altijd de grootste positie (verschil: 0,0001 euro). Zo geeft dezelfde
     # invoer altijd hetzelfde plan.
     by_size = sorted(candidates, key=lambda c: (-c.price * sum(lot.quantity for lot in c.lots), c.account, c.instrument))
@@ -141,7 +156,7 @@ def _solve(candidates, realised, settings, year) -> tuple[list[int], bool]:
     for index, c in enumerate(candidates):
         higher = c.price * (1 + settings.margin)
         units = _whole_units(c.lots)
-        previous, sold = None, []
+        previous, sold, to_fix = None, [], locked.get(c.key, 0)
         for number, (size, unit) in enumerate(units):
             part = model.new_int_var(0, size, f"deel_{index}_{number}")
             begun = model.new_bool_var(f"begonnen_{index}_{number}")
@@ -154,20 +169,32 @@ def _solve(candidates, realised, settings, year) -> tuple[list[int], bool]:
             sold.append(part)
             gain = sum(fraction * lot.gain_per_unit(c.price, settings.on) for lot, fraction in unit)
             worst = sum(fraction * lot.gain_per_unit(higher, settings.on) for lot, fraction in unit)
-            locked = sum(fraction * lot.locked_per_unit(c.price) for lot, fraction in unit)
+            saved = sum(fraction * lot.locked_per_unit(c.price) for lot, fraction in unit)
+            from_fixed = min(size, to_fix)
+            to_fix -= from_fixed
             for person, share in enumerate(shares(c.ownership)):
                 if share:
                     net[person].append(part * money(gain * share))
                     stressed[person].append(part * money(worst * share))
-            objective.append(future * part * money(locked))
+                    fixed[person] += from_fixed * money(worst * share)
+            objective.append(future * part * money(saved))
         variable = 2 * c.price * (c.percent_fee + settings.spread)
         per_order = money(2 * c.fixed_fee + settings.effort) + by_size.index(c)
         objective.append(-WEIGHT * (sum(sold) * money(variable) + used * per_order
                                     + _stock_tax(model, sum(sold), sum(size for size, _ in units), c, money)))
         quantities.append(sold)
+        sells[c.key] = used
+        if c.key in locked:
+            model.add(sum(sold) == locked[c.key])
+
+    for plan in shown:
+        # Enkel zo is een volgend voorstel echt anders, en niet hetzelfde met één stuk minder of een order extra.
+        loose = plan.keys() - locked.keys()
+        if loose and locked.keys() <= plan.keys() <= sells.keys():
+            model.add(sum(sells[key] for key in loose) <= len(loose) - 1)
 
     for person in (0, 1):
-        model.add(sum(stressed[person]) <= ceiling[person])
+        model.add(sum(stressed[person]) <= max(money(year.exemption), start[person], start[person] + fixed[person]))
         taxable = model.new_int_var(0, largest, f"belastbaar_{person}")
         model.add(taxable >= sum(net[person]) - money(year.exemption))
         # De extra vrijstelling van volgend jaar blijft enkel over als je dit jaar minder dan 1.000 euro gebruikt.
