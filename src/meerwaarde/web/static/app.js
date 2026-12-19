@@ -30,7 +30,7 @@ function parse(text) {
 const format = (value, digits = 2, least = digits) =>
   Number(value).toLocaleString("nl-BE", { minimumFractionDigits: least, maximumFractionDigits: digits });
 const units = (value) => format(value, 6, 0);
-const euro = (value, digits = 2) => (value < 0 ? "-" : "") + "€ " + format(Math.abs(value), digits, Math.min(digits, 2));
+const euro = (value, digits = 2) => (value < 0 ? "-" : "") + "€\u00a0" + format(Math.abs(value), digits, Math.min(digits, 2));
 
 async function post(url, body) {
   const options = body instanceof FormData ? { method: "POST", body }
@@ -363,6 +363,7 @@ function browse(step) {
 
 function drawPlan(index) {
   state.at = index;
+  $("print").hidden = false;
   drawAdvice(state.plans[index]);
   drawBrowse();
 }
@@ -376,6 +377,7 @@ function drawBrowse() {
   $("previous").disabled = at === 0;
   $("next").disabled = last;
   $("plan-number").textContent = `Voorstel ${at + 1}`;
+  $("plan-note").classList.toggle("no-print", !at && !missing.length); // enkel uitleg over de knoppen
   $("plan-note").textContent = [at ? compare(plan, plans[0]) : last ? "" : "Zet vast wat je wilt uitvoeren. Met → zoek je het beste voorstel voor de rest.",
     missing.length ? `Niet in dit voorstel, wel vastgezet: ${missing.map((lock) => lock.title).join(", ")}.` : "",
     last ? "Er is geen ander voorstel meer." : ""].filter(Boolean).join(" ");
@@ -389,9 +391,22 @@ function compare(plan, first) {
     + (money > 0 && orders > 0 ? ` Het staat lager omdat elke order minstens ${euro(state.inputs.settings.effort, 0)} moet opleveren.` : "");
 }
 
+// ---------- afdrukken ----------
+let opened = [];
+window.addEventListener("beforeprint", () => {
+  const { settings } = state.inputs, people = single() ? names().slice(0, 1) : names();
+  if (!settings) return;
+  $("print-info").textContent = `${people.join(" en ")}, berekend op ${new Date().toLocaleDateString("nl-BE")}. Aannames: `
+    + `${format(settings.likelihood * 100, 0)}% kans dat de winst later belast zou zijn, koersmarge ${format(settings.margin * 100, 2, 0)}%, `
+    + `spread ${format(settings.spread * 100, 2, 0)}%, een order moet minstens ${euro(settings.effort, 0)} opleveren.`;
+  opened = [...document.querySelectorAll("#advice details:not([open])")];
+  for (const details of opened) details.open = true;
+});
+window.addEventListener("afterprint", () => { for (const details of opened) details.open = false; });
+
 function drawProblems(problems) {
   state.plans = []; state.busy = false;
-  $("browse").hidden = true;
+  $("browse").hidden = $("print").hidden = true;
   $("advice").replaceChildren(el("p", {}, "Nog even aanvullen, dan volgt de berekening:"),
     ...problems.map((text) => el("p", { class: "msg fout" }, text)));
 }
@@ -415,7 +430,7 @@ function drawAdvice(result) {
   parts.push(el("h3", { class: "sub" }, `Voor je aangifte in ${result.tax_return.assessment_year}`), drawReturn(people, result.orders.length > 0), drawComeBack(),
     el("ul", {}, ...result.tax_return.notes.map((note) => el("li", {}, note))),
     el("button", { type: "button", onclick: download }, "Bewijsdossier downloaden (csv)"),
-    el("p", { class: "hint" }, "Het bewijsdossier bevat de verkopen uit je exports. Maak het na je laatste order opnieuw, met nieuwe exports."));
+    el("p", { class: "hint no-print" }, "Het bewijsdossier bevat de verkopen uit je exports. Maak het na je laatste order opnieuw, met nieuwe exports."));
   parts.push(el("details", {}, el("summary", {}, "Alle verkopen van 2026"), drawSales(result.sales)),
     el("details", {}, el("summary", {}, "Alle posities en hun latente winst"), drawPositions(result.positions)));
   $("advice").replaceChildren(...parts);
@@ -508,6 +523,7 @@ for (const type of ["dragover", "dragenter"]) document.addEventListener(type, (e
 document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) drop.classList.remove("over"); });
 document.addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("over"); addFiles([...event.dataTransfer.files]); });
 $("refresh").addEventListener("click", fetchPrices);
+$("print").addEventListener("click", () => window.print());
 $("previous").addEventListener("click", () => browse(-1));
 $("next").addEventListener("click", () => browse(1));
 for (const id of ["name-a", "name-b"]) $(id).addEventListener("change", () => { drawAccounts(); drawPrices(); calculate(); });

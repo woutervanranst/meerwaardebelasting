@@ -26,6 +26,8 @@ Je browser opent op <http://127.0.0.1:8026>. Sleep je exports op de pagina en vu
 meteen aan. Eerst eens proberen? Gebruik de verzonnen bestanden in [`voorbeelden/`](voorbeelden) en vul bij
 DEGIRO 120 stuks in.
 
+Met **Afdrukken** zet je de berekening op papier of bewaar je ze als pdf, met de volledige uitleg en alle verkopen erbij.
+
 **Privacy.** Je bestanden worden nergens opgeslagen en verlaten je computer niet. Alleen de ISIN, naam of beurscode van een
 effect gaat naar Yahoo Finance, om de koers op te zoeken. Je aantallen en bedragen gaan niet mee.
 

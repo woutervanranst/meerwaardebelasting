@@ -77,6 +77,8 @@ input.bad { border-color: var(--bad); background: var(--bad-bg); }
 .source { color: var(--soft); font-size: .85rem; }
 
 .headline { font-size: 1.3rem; line-height: 1.35; font-weight: 600; margin: 0 0 18px; }
+.title-row { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+.print-only { display: none; }
 .browse { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 0 0 16px; }
 .browse button { min-width: 44px; }
 .browse button:disabled { opacity: .4; cursor: default; border-color: var(--line); }
@@ -101,3 +103,32 @@ input.bad { border-color: var(--bad); background: var(--bad-bg); }
 .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 5px 0 0; }
 .key:not(:first-child) { margin-left: 16px; }
 @media (max-width: 600px) { section { padding: 16px; } .num { white-space: normal; } }
+
+/* Op papier komt enkel de berekening, in lichte kleuren. app.js klapt alle details open. */
+@media print {
+  @page { size: A4; margin: 14mm; }
+  :root { color-scheme: light; --bg: #fff; }
+  body { font-size: 10pt; line-height: 1.4; }
+  header p, main > section:not(#s-advice), .no-print, #settings, #previous, #next, #print, #advice button:not(.lock),
+  .lock[aria-pressed="false"] { display: none !important; }
+  .print-only { display: block; }
+  header, main, footer { max-width: none; padding: 0; }
+  h1 { font-size: 15pt; margin: 0; }
+  section { border: 0; padding: 0; margin: 8pt 0; }
+  .headline { font-size: 12.5pt; margin-bottom: 10pt; }
+  .browse { margin-bottom: 6pt; }
+  .lock { border: 0; padding: 0; min-height: 0; font-weight: 600; }
+  .lock[aria-pressed="true"] { background: none; color: var(--accent); }
+  .order, .msg, .meter, tr, dl { break-inside: avoid; }
+  .order { padding: 8pt 10pt; }
+  .sub, summary { break-after: avoid; }
+  summary { list-style: none; color: var(--ink); font-weight: 600; }
+  summary::-webkit-details-marker { display: none; }
+  .scroll { overflow: visible; }
+  .hint, .meter-head { font-size: 9pt; }
+  table { font-size: 8.5pt; }
+  th { font-size: 8pt; }
+  th, td { padding: 3pt 6pt 3pt 0; }
+  .bar, .key, .order.locked { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  footer { margin-top: 12pt; font-size: 8.5pt; }
+}
