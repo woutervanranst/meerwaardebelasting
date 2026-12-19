@@ -1,6 +1,8 @@
 "use strict";
 // Alles zit in het geheugen van deze pagina. Herladen = opnieuw beginnen, er wordt niets bewaard.
-const state = { accounts: [], prices: {}, fees: {}, evidence: "" };
+const state = { accounts: [], prices: {}, fees: {}, evidence: "",
+  plans: [], at: 0, // de voorstellen die je al zag, en welk er op het scherm staat
+  locks: [], loosened: [], inputs: {}, busy: false };
 const $ = (id) => document.getElementById(id);
 const PHOTO = "2025-12-31";
 
@@ -70,6 +72,10 @@ function merge(account) {
     while (state.accounts.some((a) => a.id === account.id + numbered(number))) number++;
     account.id += numbered(number); account.label += numbered(number);
   }
+  // Een order van vóór deze export is misschien al uitgevoerd: zet ze niet nog eens vast.
+  const locks = state.locks.length;
+  state.locks = state.locks.filter((lock) => lock.account !== account.id);
+  const loose = state.locks.length < locks ? " De orders die je daar vastzette, staan weer los." : "";
   account.original = same;
   account.ownership = "gemeenschappelijk";
   [account.fixed_fee, account.percent_fee] = state.fees[account.platform] || ["0", "0"];
@@ -77,7 +83,7 @@ function merge(account) {
   if (index >= 0) {
     account.ownership = state.accounts[index].ownership;
     state.accounts[index] = account;
-    return [{ level: "info", text: `${title(account)}: vervangen door het nieuwe bestand.` }];
+    return [{ level: "info", text: `${title(account)}: vervangen door het nieuwe bestand.${loose}` }];
   }
   state.accounts.push(account);
   return [];
@@ -293,10 +299,12 @@ function drawPrices() {
 
 // ---------- berekening ----------
 let timer, run = 0;
-function calculate() { clearTimeout(timer); timer = setTimeout(calculateNow, 250); }
+function calculate() {
+  clearTimeout(timer); run++; state.busy = true;
+  timer = setTimeout(calculateNow, 250);
+}
 
 async function calculateNow() {
-  const current = ++run;
   $("s-advice").hidden = !state.accounts.length;
   if (!state.accounts.length) return;
   const percent = (id) => { const n = parse($(id).value); return n >= 0 ? n / 100 : 0; };
@@ -306,17 +314,84 @@ async function calculateNow() {
   const prices = Object.fromEntries(Object.entries(state.prices).map(([key, p]) =>
     [key, { year_end: p.year_end, now: p.now, historical: p.historical, tob: p.tob, splits: p.splits || [] }]));
   const accounts = state.accounts.map((a) => ({ ...a, ownership: owner(a) }));
+  state.inputs = { accounts, prices, partner_names: names(), settings: {
+    likelihood: $("likelihood").value / 100, margin: percent("margin"), spread: percent("spread"), effort: parse($("effort").value) || 0 } };
+  await search([]);
+}
+
+async function search(shown) {
+  const current = ++run;
+  state.busy = true;
   try {
-    const result = await post("/api/berekening", { accounts, prices, partner_names: names(), settings: {
-      likelihood: $("likelihood").value / 100, margin: percent("margin"), spread: percent("spread"), effort: parse($("effort").value) || 0 } });
+    const result = await post("/api/berekening",
+      { ...state.inputs, locked: state.locks.map(choice), shown: shown.map((plan) => plan.orders.map(choice)) });
     if (current !== run) return;
-    if (result.problems.length) drawProblems(result.problems); else drawAdvice(result);
+    if (result.problems.length) return drawProblems(result.problems);
+    for (const lock of state.locks.filter((l) => result.released.some((r) => samePosition(l, r))))
+      state.loosened.push(`${lock.title} staat niet meer vast: zoveel stuks heb je daar niet meer.`);
+    state.locks = state.locks.filter((l) => !result.released.some((r) => samePosition(l, r)));
+    state.plans = [...shown, result];
+    drawPlan(shown.length);
   } catch (error) {
-    if (current === run) drawProblems([`Berekenen is niet gelukt (${error.message}). Kijk de ingevulde waarden na.`]);
+    if (current !== run) return;
+    if (!shown.length) return drawProblems([`Berekenen is niet gelukt (${error.message}). Kijk de ingevulde waarden na.`]);
+    state.busy = false;
+    $("plan-note").textContent = `Zoeken is niet gelukt (${error.message}). Probeer opnieuw.`;
   }
 }
 
+// ---------- voorstellen ----------
+const choice = ({ account, instrument, quantity }) => ({ account, instrument, quantity });
+const samePosition = (a, b) => a.account === b.account && a.instrument === b.instrument;
+const has = (orders, order) => orders.some((o) => samePosition(o, order) && o.quantity === order.quantity);
+
+function toggleLock(order) {
+  const locked = has(state.locks, order);
+  state.locks = state.locks.filter((lock) => !samePosition(lock, order));
+  if (!locked) state.locks.push({ ...choice(order), title: `${units(order.quantity)} stuks ${order.name} op ${order.account_label}` });
+  state.loosened = [];
+  state.plans.length = state.at + 1; // wat hierna kwam, hield nog geen rekening met deze keuze
+  if (state.busy) calculate(); else drawBrowse();
+}
+
+function browse(step) {
+  if (state.busy) return;
+  if (state.plans[state.at + step]) return drawPlan(state.at + step);
+  $("plan-note").textContent = "Zoeken…";
+  search(state.plans);
+}
+
+function drawPlan(index) {
+  state.at = index;
+  drawAdvice(state.plans[index]);
+  drawBrowse();
+}
+
+function drawBrowse() {
+  const { plans, at, locks } = state, plan = plans[at];
+  const done = plans.some(({ orders }) => orders.length === locks.length && orders.every((order) => has(locks, order)));
+  const last = done && at === plans.length - 1, missing = locks.filter((lock) => !has(plan.orders, lock));
+  state.busy = false;
+  $("browse").hidden = !plans[0].orders.length;
+  $("previous").disabled = at === 0;
+  $("next").disabled = last;
+  $("plan-number").textContent = `Voorstel ${at + 1}`;
+  $("plan-note").textContent = [at ? compare(plan, plans[0]) : last ? "" : "Zet vast wat je wilt uitvoeren. Met → zoek je het beste voorstel voor de rest.",
+    missing.length ? `Niet in dit voorstel, wel vastgezet: ${missing.map((lock) => lock.title).join(", ")}.` : "",
+    last ? "Er is geen ander voorstel meer." : ""].filter(Boolean).join(" ");
+}
+
+function compare(plan, first) {
+  const money = Math.round(plan.totals.value - first.totals.value), orders = plan.orders.length - first.orders.length;
+  const size = Math.abs(orders), more = orders > 0 ? "meer" : "minder";
+  return `Brengt ${money ? `${euro(Math.abs(money), 0)} ${money > 0 ? "meer" : "minder"} op dan` : "evenveel op als"} voorstel 1`
+    + `${size ? `, met ${size} ${size > 1 ? "orders" : "order"} ${more}` : ""}.`
+    + (money > 0 && orders > 0 ? ` Het staat lager omdat elke order minstens ${euro(state.inputs.settings.effort, 0)} moet opleveren.` : "");
+}
+
 function drawProblems(problems) {
+  state.plans = []; state.busy = false;
+  $("browse").hidden = true;
   $("advice").replaceChildren(el("p", {}, "Nog even aanvullen, dan volgt de berekening:"),
     ...problems.map((text) => el("p", { class: "msg fout" }, text)));
 }
@@ -324,7 +399,7 @@ function drawProblems(problems) {
 function drawAdvice(result) {
   state.evidence = result.evidence_csv;
   const people = single() ? result.partners.slice(0, 1) : result.partners;
-  const parts = [el("p", { class: "headline" }, result.summary)];
+  const parts = [...state.loosened.map((text) => el("p", { class: "msg" }, text)), el("p", { class: "headline" }, result.summary)];
   parts.push(...result.orders.map(drawOrder));
   if (result.orders.length) {
     const even = result.totals.break_even;
@@ -354,13 +429,22 @@ function drawAdvice(result) {
 function drawOrder(order) {
   const harvest = order.kind === "winst";
   const title = `${order.account_label}: ${units(order.quantity)} stuks ${order.name} verkopen${harvest ? " en terugkopen" : ""}`;
-  return el("article", { class: "order" }, el("h3", {}, title),
+  const lock = el("button", { type: "button", class: "lock", onclick: () => { toggleLock(order); show(); } });
+  const show = () => {
+    const locked = has(state.locks, order);
+    lock.textContent = locked ? "Vastgezet" : "Vastzetten";
+    lock.setAttribute("aria-pressed", locked);
+    card.classList.toggle("locked", locked);
+  };
+  const card = el("article", { class: "order" }, el("div", { class: "order-head" }, el("h3", {}, title), lock),
     harvest ? null : el("p", {}, "Terugkopen hoeft alleen als je de positie wilt houden."),
     el("dl", {}, ...[["Koers", `± ${euro(order.price, 4)}`], ["Bedrag", euro(order.amount, 0)],
       [harvest ? "Winst" : "Verlies", euro(Math.abs(order.gain), 0)],
       ["Geschatte kosten", euro(order.costs, 0)]].map(([term, value]) => el("div", {}, el("dt", {}, term), el("dd", {}, value)))),
     order.warning ? el("p", { class: "msg" }, order.warning) : null,
     el("details", {}, el("summary", {}, "Waarom?"), el("ul", {}, ...order.why.map((line) => el("li", {}, line)))));
+  show();
+  return card;
 }
 
 function drawStockTax(tax) {
@@ -424,6 +508,8 @@ for (const type of ["dragover", "dragenter"]) document.addEventListener(type, (e
 document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) drop.classList.remove("over"); });
 document.addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("over"); addFiles([...event.dataTransfer.files]); });
 $("refresh").addEventListener("click", fetchPrices);
+$("previous").addEventListener("click", () => browse(-1));
+$("next").addEventListener("click", () => browse(1));
 for (const id of ["name-a", "name-b"]) $(id).addEventListener("change", () => { drawAccounts(); drawPrices(); calculate(); });
 $("situation").addEventListener("change", () => {
   document.querySelectorAll(".couple-only").forEach((node) => { node.hidden = single(); });

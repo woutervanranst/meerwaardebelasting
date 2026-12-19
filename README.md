@@ -131,6 +131,12 @@ resultaat.
 Het resultaat wordt daarna exact herrekend buiten de solver. Een plan dat slechter is dan niets doen, wordt niet getoond. De tests
 vergelijken de solver met een berekening die alle combinaties probeert.
 
+**Niet akkoord met een order?** Zet de orders die je wél wilt vast en klik op →. Dan zoekt de solver het beste voorstel met precies
+die orders erin, dat uit elk eerder voorstel minstens één andere order weglaat. Zo krijg je nooit hetzelfde voorstel met één stuk
+minder of een order extra. Met ← zie je de eerdere voorstellen terug. De reeks eindigt bij enkel je vastgezette orders, of bij
+niets doen. Wijzig je een koers of een aanname, dan begint de reeks opnieuw en blijven je vastgezette orders staan, ook als je
+daarmee boven de vrijstelling komt. Laad je een nieuw bestand van een rekening op, dan staan de orders op die rekening weer los.
+
 De kans (75%), de koersmarge (0,5%), de spread (0,05%) en de kosten per order zijn schattingen. Je past ze aan op de pagina.
 Bij Saxo België komt daar 0,25% wisselkosten per order bij voor effecten in een andere munt dan de euro.
 

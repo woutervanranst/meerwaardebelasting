@@ -77,7 +77,15 @@ input.bad { border-color: var(--bad); background: var(--bad-bg); }
 .source { color: var(--soft); font-size: .85rem; }
 
 .headline { font-size: 1.3rem; line-height: 1.35; font-weight: 600; margin: 0 0 18px; }
-.order { border: 1px solid var(--accent); border-radius: 8px; padding: 14px 16px; margin: 0 0 12px; }
+.browse { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 0 0 16px; }
+.browse button { min-width: 44px; }
+.browse button:disabled { opacity: .4; cursor: default; border-color: var(--line); }
+.browse .hint { flex: 1 1 320px; }
+.order { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 0 0 12px; }
+.order.locked { border-color: var(--accent); box-shadow: inset 4px 0 var(--accent); }
+.order-head { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+.lock { flex: none; }
+.lock[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .order dl { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 10px 0 0; }
 .order dt { color: var(--soft); font-size: .85rem; }
 .order dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
