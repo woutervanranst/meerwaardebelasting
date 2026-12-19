@@ -334,3 +334,17 @@ def test_a_loss_beside_a_locked_gain_never_lowers_the_tax_by_a_negative_amount(c
     prices = {KEY: {"year_end": 10, "now": 20}, "V": {"year_end": 20, "now": 12}}
     summary = advise(client, [account, loser], prices, locked=locked)["summary"]
     assert "€ 400 verlies nemen in 2026 kost" in summary and "dat kost in 2026 € 160 belasting" in summary
+
+
+@pytest.mark.parametrize("places, expected", [
+    ({}, "abc"),  # niets vast: in de volgorde van de rekeningen
+    ({"c": 0}, "cab"), ({"c": 1}, "acb"), ({"a": 1}, "bac"), ({"a": 2}, "bca"),
+    ({"b": 0, "c": 1}, "bca"), ({"a": 2, "c": 0}, "cba"), ({"a": 1, "b": 2}, "cab"),
+    ({"b": 9}, "acb")])  # minder orders dan de plaats waar ze stond: dan zo laag mogelijk
+def test_a_locked_order_stays_where_it_was_on_the_page(client, places, expected):
+    accounts = [{**degiro_case(client, holdings=500), "id": name, "label": name, "trades": []} for name in "abc"]
+    locked = [{"account": name, "instrument": KEY, "quantity": 500, "place": place} for name, place in places.items()]
+    prices = {KEY: {"year_end": 5, "now": 15}}  # elke rekening 5.000 euro winst: alle drie verkopen
+    result = advise(client, accounts, prices, settings=EXACT, locked=locked)
+    assert "".join(o["account"] for o in result["orders"]) == expected
+    assert [r["account_label"][-1] for r in result["stock_tax"]["rows"]] == list(expected)

@@ -75,6 +75,10 @@ class Order:
     parts: list[tuple[Lot, Decimal]]
 
     @property
+    def key(self) -> tuple[str, str]:
+        return self.account, self.instrument
+
+    @property
     def locked(self) -> Decimal:
         """Winst die je later niet meer belast ziet; minder dan `gain` als een hogere historische prijs vervalt."""
         return sum((taken * lot.locked_per_unit(self.price) for lot, taken in self.parts), Decimal(0))

@@ -324,7 +324,7 @@ async function search(shown) {
   state.busy = true;
   try {
     const result = await post("/api/berekening",
-      { ...state.inputs, locked: state.locks.map(choice), shown: shown.map((plan) => plan.orders.map(choice)) });
+      { ...state.inputs, locked: state.locks.map((lock) => ({ ...choice(lock), place: lock.place })), shown: shown.map((plan) => plan.orders.map(choice)) });
     if (current !== run) return;
     if (result.problems.length) return drawProblems(result.problems);
     for (const lock of state.locks.filter((l) => result.released.some((r) => samePosition(l, r))))
@@ -348,7 +348,8 @@ const has = (orders, order) => orders.some((o) => samePosition(o, order) && o.qu
 function toggleLock(order) {
   const locked = has(state.locks, order);
   state.locks = state.locks.filter((lock) => !samePosition(lock, order));
-  if (!locked) state.locks.push({ ...choice(order), title: `${units(order.quantity)} stuks ${order.name} op ${order.account_label}` });
+  if (!locked) state.locks.push({ ...choice(order), place: state.plans[state.at].orders.indexOf(order),
+    title: `${units(order.quantity)} stuks ${order.name} op ${order.account_label}` });
   state.loosened = [];
   state.plans.length = state.at + 1; // wat hierna kwam, hield nog geen rekening met deze keuze
   if (state.busy) calculate(); else drawBrowse();

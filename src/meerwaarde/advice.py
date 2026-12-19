@@ -49,6 +49,7 @@ class Choice(BaseModel):
     account: str
     instrument: str
     quantity: int = Field(ge=1)
+    place: int = Field(0, ge=0)  # plaats op de pagina toen de gebruiker de order vastzette
 
     @property
     def key(self) -> tuple[str, str]:
@@ -93,10 +94,11 @@ def advise(request: Request, today: date | None = None) -> dict:
     locked = {choice.key: choice.quantity for choice in request.locked if choice not in released}
     shown = [{choice.key: choice.quantity for choice in plan} for plan in request.shown]
     plan = optimise([] if closed else candidates, realised, settings, locked=locked, shown=shown)
+    plan.orders = _keep_places(plan.orders, request.locked)
     accounts = {account.id: account for account, _ in ledgers}
     return {
         "problems": [],
-        "released": [choice.model_dump() for choice in released],
+        "released": [choice.model_dump(exclude={"place"}) for choice in released],
         "orders": [_order(order, accounts[order.account], request.partner_names, today, plan)
                    | {"warning": _tob_warning(order, request)} for order in plan.orders],
         "stock_tax": _stock_tax(plan.orders, accounts, request, today),
@@ -111,6 +113,15 @@ def advise(request: Request, today: date | None = None) -> dict:
         "tax_return": _tax_return(request.accounts),
         "evidence_csv": _evidence(ledgers),
     }
+
+
+def _keep_places(orders: list[Order], locked: list[Choice]) -> list[Order]:
+    """Een vastgezette order blijft staan waar ze stond; de andere orders vullen de plaatsen ertussen."""
+    places = {choice.key: choice.place for choice in locked}
+    result = [order for order in orders if order.key not in places]
+    for order in sorted((o for o in orders if o.key in places), key=lambda o: places[o.key]):
+        result.insert(places[order.key], order)
+    return result
 
 
 def _tob(key: str, price: Price, accounts: list[OwnedAccount]) -> tuple[Decimal, bool]:
