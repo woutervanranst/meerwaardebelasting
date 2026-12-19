@@ -275,3 +275,11 @@ def test_a_locked_order_stays_when_the_price_rose_past_the_exemption():
 def test_no_plan_is_left_when_every_order_is_locked():
     locked = {("r1", "X"): 2000}
     assert sold(optimise([candidate([(10000, 10)], 20)], [], FREE, locked=locked, shown=[locked])) == locked
+
+
+def test_a_combination_you_saw_does_not_return_with_another_quantity():
+    # gezien: a met 1 stuk c. Zet je daarna 2 stuks c vast, dan is a met 2 stuks c geen nieuw voorstel.
+    earlier, seen = [(Ownership.COMMON, D(17000))], {("a", "X"): 8, ("c", "X"): 1}
+    assert ("a", "X") not in sold(optimise(GAINS, earlier, FREE, locked={("c", "X"): 2}, shown=[seen]))
+    # stond c er alleen in, met een ander aantal, dan blijven er wel nog voorstellen over
+    assert ("a", "X") in sold(optimise(GAINS, earlier, FREE, locked={("c", "X"): 2}, shown=[{("c", "X"): 1}]))

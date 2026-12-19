@@ -189,8 +189,8 @@ def _solve(candidates, realised, settings, year, locked: Quantities, shown: list
 
     for plan in shown:
         # Enkel zo is een volgend voorstel echt anders, en niet hetzelfde met één stuk minder of een order extra.
-        if locked.items() <= plan.items() and plan.keys() <= sells.keys():
-            loose = plan.keys() - locked.keys()
+        loose = plan.keys() - locked.keys()
+        if loose and locked.keys() <= plan.keys() <= sells.keys():
             model.add(sum(sells[key] for key in loose) <= len(loose) - 1)
 
     for person in (0, 1):
