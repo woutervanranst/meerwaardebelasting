@@ -294,3 +294,43 @@ def test_stock_exchange_tax_to_declare_yourself(client):
     tax = advise(client, [account], PRICES, settings=EXACT)["stock_tax"]
     assert tax["rows"][0]["withheld"] is False
     assert (float(tax["to_declare"]), tax["deadline"]) == (72, "2027-02-26")
+
+
+def test_a_locked_order_stays_and_the_next_plan_differs(client):
+    accounts = [degiro_case(client), {**degiro_case(client), "id": "twee", "label": "Twee"}]
+    first = advise(client, accounts, PRICES, settings=EXACT)
+    [kept, other] = [{k: o[k] for k in ("account", "instrument", "quantity")} for o in first["orders"]]
+    second = advise(client, accounts, PRICES, settings=EXACT, locked=[kept], shown=[[kept, other]])
+    assert [{k: o[k] for k in kept} for o in second["orders"]] == [kept]
+    assert float(second["totals"]["value"]) < float(first["totals"]["value"])
+    nothing = advise(client, accounts, PRICES, settings=EXACT, shown=[[kept], [other], [kept, other]])
+    assert nothing["orders"] == [] and "niets doen" in nothing["summary"]
+
+
+@pytest.mark.parametrize("lock", [{"quantity": 2001}, {"account": "weg"}, {"instrument": "weg"}])
+def test_a_lock_that_no_longer_fits_is_released(client, lock):
+    account = degiro_case(client)
+    lock = {"account": account["id"], "instrument": KEY, "quantity": 2000} | lock
+    result = advise(client, [account], PRICES, settings=EXACT, locked=[lock])
+    assert result["released"] == [lock]
+    assert [o["quantity"] for o in result["orders"]] == [2000]
+
+
+def test_a_locked_order_above_the_exemption_says_that_you_pay_tax(client):
+    account = degiro_case(client)  # 500 x 4 verkocht + 2.000 x 10 vastgezet = 22.000 euro winst: elk 1.000 te veel
+    lock = {"account": account["id"], "instrument": KEY, "quantity": 2000}
+    result = advise(client, [account], {KEY: {"year_end": 10, "now": 20}}, settings=EXACT, locked=[lock])
+    assert "€ 200 belasting" in result["summary"] and "belastingvrij" not in result["summary"]
+    why = " ".join(result["orders"][0]["why"])
+    assert "boven" in why and "past binnen" not in why
+
+
+def test_a_loss_beside_a_locked_gain_never_lowers_the_tax_by_a_negative_amount(client):
+    account = degiro_case(client, holdings=3000)  # elk 2.000 euro winst + 10.000 uit de vastgezette order
+    loser = {**degiro_case(client), "id": "verlies", "label": "Verlies", "trades": [],
+             "holdings": {"V": 50}, "instruments": {"V": {"key": "V", "name": "Verliezer ETF"}}}
+    locked = [{"account": account["id"], "instrument": KEY, "quantity": 2000},
+              {"account": "verlies", "instrument": "V", "quantity": 50}]
+    prices = {KEY: {"year_end": 10, "now": 20}, "V": {"year_end": 20, "now": 12}}
+    summary = advise(client, [account, loser], prices, locked=locked)["summary"]
+    assert "€ 400 verlies nemen in 2026 kost" in summary and "dat kost in 2026 € 160 belasting" in summary

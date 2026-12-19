@@ -44,9 +44,22 @@ class Preferences(BaseModel):
     effort: Decimal = Field(Decimal(10), ge=0)
 
 
+class Choice(BaseModel):
+    """Een order uit een voorstel dat de gebruiker al zag."""
+    account: str
+    instrument: str
+    quantity: int = Field(ge=1)
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.account, self.instrument
+
+
 class Request(BaseModel):
     accounts: list[OwnedAccount]
     prices: dict[str, Price] = Field(default_factory=dict)
+    locked: list[Choice] = Field(default_factory=list)  # orders die de gebruiker vastzette
+    shown: list[list[Choice]] = Field(default_factory=list)  # eerdere voorstellen; het volgende moet anders zijn
     settings: Preferences = Field(default_factory=Preferences)
     partner_names: tuple[str, str] = ("Partner A", "Partner B")
 
@@ -75,18 +88,23 @@ def advise(request: Request, today: date | None = None) -> dict:
 
     settings = Settings(request.settings.likelihood, request.settings.margin, request.settings.spread,
                         request.settings.effort, today)
-    plan = optimise([] if closed else candidates, realised, settings)
+    owned = {c.key: sum((lot.quantity for lot in c.lots), Decimal(0)) for c in candidates}
+    released = [choice for choice in request.locked if choice.quantity > owned.get(choice.key, 0)]
+    locked = {choice.key: choice.quantity for choice in request.locked if choice not in released}
+    shown = [{choice.key: choice.quantity for choice in plan} for plan in request.shown]
+    plan = optimise([] if closed else candidates, realised, settings, locked=locked, shown=shown)
     accounts = {account.id: account for account, _ in ledgers}
     return {
         "problems": [],
-        "orders": [_order(order, accounts[order.account], request.partner_names, today)
+        "released": [choice.model_dump() for choice in released],
+        "orders": [_order(order, accounts[order.account], request.partner_names, today, plan)
                    | {"warning": _tob_warning(order, request)} for order in plan.orders],
         "stock_tax": _stock_tax(plan.orders, accounts, request, today),
         "partners": [{"name": name, "before": vars(before), "after": vars(after)}
                      for name, before, after in zip(request.partner_names, plan.before, plan.after)],
         "totals": {"costs": plan.costs, "saving": plan.saving, "lost_supplement": plan.lost_supplement,
-                   "break_even": plan.break_even},
-        "summary": _summary(plan, closed),
+                   "break_even": plan.break_even, "value": plan.value},
+        "summary": _summary(plan, closed, bool(shown)),
         "positions": _positions(candidates, plan, accounts, settings),
         "sales": [_sale(sale, account) for account, ledger in ledgers for sale in ledger.sales],
         "opening": {account.id: ledger.opening for account, ledger in ledgers},
@@ -190,7 +208,7 @@ def _old_cost(lot: Lot, price: Decimal, on: date) -> tuple[Decimal, str]:
     return cost, "verkoopprijs: de aankoopprijs van vóór 2026 is hoger, dus geen winst"
 
 
-def _order(order: Order, account: OwnedAccount, names, on: date) -> dict:
+def _order(order: Order, account: OwnedAccount, names, on: date, plan: Plan) -> dict:
     name = account.instruments[order.instrument].name
     why = [f"FIFO loopt per rekening: deze verkoop neemt altijd de oudste stukken op {account.label} eerst."]
     recent = [(lot, taken) for lot, taken in order.parts if lot.acquired]
@@ -206,7 +224,7 @@ def _order(order: Order, account: OwnedAccount, names, on: date) -> dict:
                                 "je aankoopprijs" if len(recent) == 1 else "je gemiddelde aankoopprijs"))
     own = shares(account.ownership)
     owner = names[0] if own[0] else names[1]
-    result = {"account": account.id, "account_label": _title(account), "name": name,
+    result = {"account": account.id, "instrument": order.instrument, "account_label": _title(account), "name": name,
               "isin": account.instruments[order.instrument].isin, "quantity": order.quantity, "price": order.price,
               "amount": order.amount, "gain": order.gain, "costs": order.costs, "why": why,
               "kind": "winst" if order.gain >= 0 else "verlies"}
@@ -215,11 +233,15 @@ def _order(order: Order, account: OwnedAccount, names, on: date) -> dict:
         why.append(f"Samen {euro(-order.gain)} verlies voor {whom}. Dat gaat af van de winst van dit jaar. "
                    "Verlies meenemen naar volgend jaar kan niet.")
         return result
+    # Een vastgezette order kan boven de vrijstelling komen, bijvoorbeeld door een hogere koers.
+    above = any(share and person.taxable for share, person in zip(own, plan.after))
     if account.ownership is Ownership.COMMON:
         why.append(f"Samen {euro(order.gain)} winst. De rekening is gemeenschappelijk, dus {names[0]} en {names[1]} "
-                   f"krijgen elk de helft: {euro(order.gain / 2)}. Dat past binnen jullie vrijstellingen.")
+                   f"krijgen elk de helft: {euro(order.gain / 2)}. "
+                   + ("Daarmee kom je boven de vrijstelling." if above else "Dat past binnen jullie vrijstellingen."))
     else:
-        why.append(f"Samen {euro(order.gain)} winst, volledig voor {owner}. Dat past binnen die vrijstelling.")
+        why.append(f"Samen {euro(order.gain)} winst, volledig voor {owner}. "
+                   + ("Daarmee kom je boven de vrijstelling." if above else "Dat past binnen die vrijstelling."))
     why.append(f"Na de terugkoop kosten deze stukken fiscaal {price_text(order.price)}. Over de winst tot die koers "
                f"betaal je later geen belasting meer: dat scheelt tot {euro(order.locked * YEAR_2026.rate)}.")
     if lost := next((lot for lot, _ in order.parts if lot.historical and lot.historical > lot.cost), None):
@@ -228,11 +250,13 @@ def _order(order: Order, account: OwnedAccount, names, on: date) -> dict:
     return result
 
 
-def _summary(plan: Plan, closed: bool) -> str:
+def _summary(plan: Plan, closed: bool, browsing: bool) -> str:
     if closed:
         return "2026 is voorbij: winst vastklikken voor dat jaar kan niet meer. Hieronder staan je bedragen voor de aangifte."
     unproven = "" if plan.proven else " De solver kon niet bewijzen dat dit het beste plan is: misschien bestaat er een beter."
     if not plan.orders:
+        if browsing:
+            return "Het laatste voorstel is niets doen: geen orders, geen kosten."
         if any(a.taxable > 0 for a in plan.before):
             return ("Er is al meer winst gerealiseerd dan de vrijstelling. Nog winst vastklikken bespaart niets. Een positie "
                     "met verlies die je toch al kwijt wilt, verlaagt de belasting als je ze nog vóór 31 december verkoopt." + unproven)
@@ -240,15 +264,19 @@ def _summary(plan: Plan, closed: bool) -> str:
     winners, losers = [o for o in plan.orders if o.gain >= 0], [o for o in plan.orders if o.gain < 0]
     total = lambda values: sum(values, Decimal(0))
     text = ""
+    less_tax = total(a.tax for a in plan.before) - total(a.tax for a in plan.after)
     if losers:
-        less_tax = total(a.tax for a in plan.before) - total(a.tax for a in plan.after)
-        text = (f"{euro(-total(o.gain for o in losers), 0)} verlies nemen in 2026 verlaagt je belasting met "
-                f"{euro(less_tax, 0)} en kost ongeveer {euro(total(o.costs for o in losers), 0)}. Let op: koop je terug, dan "
-                "ligt je nieuwe aankoopprijs lager en kan je later meer winst hebben. ")
+        lowers = f"verlaagt je belasting met {euro(less_tax, 0)} en " if less_tax > 0 else ""
+        text = (f"{euro(-total(o.gain for o in losers), 0)} verlies nemen in 2026 {lowers}kost ongeveer "
+                f"{euro(total(o.costs for o in losers), 0)}. Let op: koop je terug, dan ligt "
+                "je nieuwe aankoopprijs lager en kan je later meer winst hebben. ")
     if winners:
-        text += (f"{euro(total(o.gain for o in winners), 0)} winst belastingvrij vastklikken kost ongeveer "
+        free = "" if less_tax < 0 else "belastingvrij "
+        text += (f"{euro(total(o.gain for o in winners), 0)} winst {free}vastklikken kost ongeveer "
                  f"{euro(total(o.costs for o in winners), 0)} en bespaart later tot "
                  f"{euro(total(o.locked for o in winners) * YEAR_2026.rate, 0)}. ")
+    if less_tax < 0:
+        text += f"Met je vastgezette orders ga je boven de vrijstelling: dat kost in 2026 {euro(-less_tax, 0)} belasting. "
     return text.strip() + unproven
 
 

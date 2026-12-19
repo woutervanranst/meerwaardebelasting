@@ -174,14 +174,14 @@ def test_a_plan_worse_than_doing_nothing_is_never_shown(monkeypatch):
     assert (plan.orders, plan.proven) == ([], False)
 
 
-def brute_force(candidates, realised):
-    """Probeert elke combinatie. Zelfde grens als de solver: nooit (verder) boven de vrijstelling gaan."""
+def brute_force(candidates, realised, allowed=lambda quantities: True, locked=None, likelihood=D(1)):
+    """Probeert elke toegelaten combinatie. Zelfde grens als de solver: nooit (verder) boven de vrijstelling gaan dan met
+    de verkopen en vastgezette orders die er al zijn."""
     def net(results, person):
         return sum((shares(o)[person] * g for o, g in results), D(0))
 
-    def value(quantities):
-        results = list(realised)
-        costs = D(0)
+    def outcome(quantities):
+        results, costs = list(realised), D(0)
         for c, quantity in zip(candidates, quantities):
             left, gain = D(quantity), D(0)
             for lot in c.lots:
@@ -190,15 +190,22 @@ def brute_force(candidates, realised):
                 left -= taken
             results.append((c.ownership, gain))
             costs += 2 * quantity * c.price * c.tob + (2 * c.fixed_fee if quantity else 0)
-        if any(net(results, p) > max(D(10000), net(realised, p)) for p in (0, 1)):
+        return results, costs
+
+    fixed, _ = outcome([(locked or {}).get(c.key, 0) for c in candidates])
+
+    def value(quantities):
+        results, costs = outcome(quantities)
+        if any(net(results, p) > max(D(10000), net(realised, p), net(fixed, p)) for p in (0, 1)):
             return D("-Infinity")
         harvested = sum((g for _, g in results[len(realised):]), D(0))
-        total = harvested * D("0.1") - costs
+        total = likelihood * harvested * D("0.1") - costs
         for person in (0, 1):
             a = assess([shares(o)[person] * g for o, g in results])
-            total += -a.tax + next_year_supplement(a.exempt) * D("0.1")
+            total += -a.tax + likelihood * next_year_supplement(a.exempt) * D("0.1")
         return total
-    return max(value(q) for q in product(*[range(0, int(sum(l.quantity for l in c.lots)) + 1) for c in candidates]))
+    return max(value(q) for q in product(*[range(0, int(sum(l.quantity for l in c.lots)) + 1) for c in candidates])
+               if allowed(q))
 
 
 @pytest.mark.parametrize("owner_a, owner_b, realised", [
@@ -218,3 +225,53 @@ def test_prefers_one_order_over_crumbs_that_save_almost_nothing():
     plan = optimise(candidates, realised=[], settings=effort)
     assert list(sold(plan)) == [("groot", "X")]
     assert plan.costs == D("96.00")  # moeite is geen kost
+
+
+GAINS = [candidate([(10, 600)], 1000, "a", fixed="3"), candidate([(12, 700)], 1000, "b", Ownership.PARTNER_A, fixed="2"),
+         candidate([(4, 1200), (8, 500)], 1000, "c", fixed="1")]
+LOSSES = [candidate([(6, 1400)], 1000, "a", fixed="3"), candidate([(10, 1250)], 1000, "b", Ownership.PARTNER_A, fixed="2"),
+          candidate([(4, 1200), (8, 500)], 1000, "c", fixed="1")]
+
+
+@pytest.mark.parametrize("candidates, realised, likelihood, plans", [
+    (GAINS, 17000, 1, {None: 5, 0: 2, 1: 3}), (LOSSES, 25000, 0.3, {None: 8, 0: 4, 1: 4})])
+@pytest.mark.parametrize("keep", [None, 0, 1])  # zet na het eerste voorstel niets vast, of één van de orders
+def test_each_next_plan_is_the_best_one_left(candidates, realised, likelihood, plans, keep):
+    earlier, locked, shown = [(Ownership.COMMON, D(realised))], {}, []
+    settings = Settings(likelihood=D(str(likelihood)), margin=D(0), spread=D(0))
+
+    def allowed(quantities):
+        plan = {c.key: q for c, q in zip(candidates, quantities) if q}
+        return (locked.items() <= plan.items()
+                and not any(locked.items() <= old.items() and old.keys() <= plan.keys() for old in shown))
+
+    while True:
+        plan = optimise(candidates, earlier, settings, locked=locked, shown=shown)
+        assert allowed([sold(plan).get(c.key, 0) for c in candidates])
+        best = brute_force(candidates, earlier, allowed, locked, settings.likelihood)
+        assert float(plan.value) == pytest.approx(float(best), abs=0.02)
+        assert plan.proven
+        shown.append(sold(plan))
+        if sold(plan) == locked:
+            break
+        if len(shown) == 1 and keep is not None:
+            locked = dict([list(sold(plan).items())[keep]])
+    assert len(shown) == plans[keep]
+
+
+def test_a_locked_order_keeps_its_quantity():
+    candidates = [candidate([(10000, 10)], 20, "a"), candidate([(10000, 12)], 20, "b")]
+    assert sold(optimise(candidates, [], FREE)) == {("a", "X"): 2000}
+    assert sold(optimise(candidates, [], FREE, locked={("b", "X"): 500})) == {("a", "X"): 1600, ("b", "X"): 500}
+
+
+def test_a_locked_order_stays_when_the_price_rose_past_the_exemption():
+    # 2.000 stuks vastgezet aan 20 euro. Aan 21 euro is dat 22.000 winst: elk 1.000 boven de vrijstelling.
+    plan = optimise([candidate([(10000, 10)], 21, "a"), candidate([(10000, 10)], 21, "b")], [], FREE, locked={("a", "X"): 2000})
+    assert sold(plan) == {("a", "X"): 2000}
+    assert [p.taxable for p in plan.after] == [1000, 1000]
+
+
+def test_no_plan_is_left_when_every_order_is_locked():
+    locked = {("r1", "X"): 2000}
+    assert sold(optimise([candidate([(10000, 10)], 20)], [], FREE, locked=locked, shown=[locked])) == locked
